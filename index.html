@@ -41,7 +41,10 @@ h1{font-size:19px} .subtitle{font-size:13px;margin:1px 0 0}
 h1{font-size:24px;line-height:1.15;margin:0;letter-spacing:-0.01em;text-wrap:balance}
 .subtitle{font-size:15px;color:var(--muted);margin:2px 0 8px;text-wrap:balance} h2{font-size:16px;margin:14px 0 6px}
 .ctl{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;margin:8px 0;padding:8px;background:#f6f6f6;border-radius:6px}
-.ctl label{white-space:nowrap} select{font:inherit}
+.ctl label{white-space:nowrap}
+.search{flex:1 1 100%;display:flex} .search input{flex:1;font:inherit;font-size:14px;padding:6px 9px;border:1px solid #bbb;border-radius:6px;min-width:0}
+.hits{margin:6px 0} .hit{padding:6px 0;border-bottom:1px solid var(--line)} .hit .where{font-size:12px;color:var(--muted)}
+.ulink{color:var(--accent);cursor:pointer;text-decoration:underline dotted} .back{font-size:12px;cursor:pointer;color:var(--accent)} select{font:inherit}
 table{border-collapse:collapse;width:100%;font-size:13px} td,th{padding:5px 4px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
 th{font-size:12px;color:var(--muted);font-weight:600} td.v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 a{color:var(--accent)} .song b,.leaflet-popup-content b{font-weight:700} .muted{color:var(--muted);font-size:12px}
@@ -58,6 +61,7 @@ button{font:inherit;font-size:12px}
 <h1>El videoclip más visto<span class="chev" id="chev">▲</span></h1>
 <p class="subtitle">rodado en cada provincia e isla</p></div>
 <div class="ctl">
+ <div class="search"><input type="search" id="q" placeholder="Buscar artista o canción…" autocomplete="off" aria-label="Buscar artista o canción"></div>
  <label><input type="radio" name="mode" value="top" checked> Top</label>
  <label><input type="radio" name="mode" value="all"> Todos</label>
  <label>Mín. reproducciones <select id="minv">
@@ -73,8 +77,7 @@ button{font:inherit;font-size:12px}
 <div class="legend">
   <span><b>*</b> Rodado solo en parte allí o en una zona compartida por varias provincias</span>
 </div>
-<div id="detail"><p class="muted">Haz clic en una provincia o isla para ver todos sus videoclips, o en un
-punto para ver los de esa localidad.</p></div>
+<div id="detail"></div>
 <footer id="foot"></footer>
 </aside></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -92,12 +95,16 @@ function credit(x, lines){const f=document.createDocumentFragment();
 
 const byUnit = {}; for (const c of DATA.clips) (byUnit[c.u] ||= []).push(c);
 const clipKey = c => c.u + "|" + c.c; const clipIndex = {}; for (const c of DATA.clips) clipIndex[clipKey(c)] = c;
-const state = {mode:"top", minv:0, towns:true, src:new Set(["press","wikipedia","wikidata","manual"]), unit:null};
+const state = {mode:"top", minv:0, towns:true, src:new Set(["press","wikipedia","wikidata","manual"]), unit:null, q:[]};
+// search: every word must appear in "artist song" (case and accents ignored)
+const fold = t => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+for (const c of DATA.clips) c.f = fold((c.a || "") + " " + (c.s || ""));
+const matches = c => state.q.every(w => c.f.includes(w));
 
 function passes(c){            // (the page only holds confirmed clips)
   if (state.minv > 0 && (c.v == null || c.v < state.minv)) return false;
   if (c.src.length && !c.src.some(s => state.src.has(s))) return false;
-  return true;
+  return matches(c);
 }
 const MARK_TEXT = {"*": "Rodado solo en parte allí o en una zona compartida por varias provincias"};
 function marks(m){const box=el("span",{});for(const ch of (m||""))box.append(el("span",{class:"mk",title:MARK_TEXT[ch]||null},ch));return box}
@@ -130,13 +137,14 @@ function declutter(){
   const items = Object.keys(labels).map(id => ({id, el: labels[id].getElement()})).filter(x => x.el);
   const show = (x, on) => { x.el.style.visibility = on ? "" : "hidden"; const line = on && !near();
     for (const l of callouts[x.id] || []) l.setStyle({opacity: line ? 1 : 0, fillOpacity: line ? 1 : 0}); };
-  if (!phone.matches) { items.forEach(x => show(x, true)); return; }
+  const empty = x => !x.el.textContent.trim();
+  if (!phone.matches) { items.forEach(x => show(x, !empty(x))); return; }
   const rank = x => (x.id === state.unit ? 1e9 : 0) + (x.el.textContent.trim() && !/Sin datos/.test(x.el.textContent) ? 1e6 : 0) + prio[x.id];
   items.sort((a, b) => rank(b) - rank(a));
   const kept = [];
   for (const x of items){
     const r = x.el.getBoundingClientRect(), pad = 3;
-    const ok = r.width > 0 && !kept.some(k => r.left < k.right + pad && r.right > k.left - pad && r.top < k.bottom + pad && r.bottom > k.top - pad);
+    const ok = !empty(x) && r.width > 0 && !kept.some(k => r.left < k.right + pad && r.right > k.left - pad && r.top < k.bottom + pad && r.bottom > k.top - pad);
     if (ok) kept.push(r); show(x, ok);
   }
 }
@@ -152,6 +160,10 @@ function placeLabels(){
 }
 function styleUnit(f){
   const p = f.properties, sel = state.unit === p.id;
+  if (state.q.length) {
+    const hit = (byUnit[p.id]||[]).some(passes);
+    return {color: sel ? "#222" : "#8a8a8a", weight: sel ? 2 : 0.6, fillColor: hit ? p.color : "#f1f1f1", fillOpacity: 1};
+  }
   const has = state.mode === "top" ? !!p.win : (byUnit[p.id]||[]).some(passes);
   return {color: sel ? "#222" : "#6f6f6f", weight: sel ? 2 : 0.6, fillColor: has ? p.color : "#d9d9d9", fillOpacity: 1};
 }
@@ -159,7 +171,11 @@ function refreshUnits(){
   unitLayer.eachLayer(l => {
     const p = l.feature.properties; l.setStyle(styleUnit(l.feature));
     let node;
-    if (state.mode === "top") {
+    if (state.q.length && state.mode === "top") {           // search: the most viewed matching clip, else nothing
+      const best = sortClips((byUnit[p.id]||[]).filter(passes))[0];
+      node = best ? (compact() ? el("div", {}, el("b", {}, best.a || best.s)) : el("div", {}, credit(best, true), marks(best.m)))
+                  : el("div", {});
+    } else if (state.mode === "top") {
       node = p.win ? (compact() ? el("div", {}, el("b", {}, p.win.a || p.win.s)) : el("div", {}, credit(p.win, true), marks(p.win.m)))
                    : el("div", {style:"color:#888;font-weight:400;font-style:italic"}, "Sin datos");
     } else {
@@ -199,6 +215,8 @@ function showUnit(id){
   const f = DATA.units.features.find(x => x.properties.id === id).properties;
   const list = sortClips((byUnit[id]||[]).filter(passes));
   const d = $("#detail"); d.replaceChildren(); d.scrollTop = 0;
+  if (state.q.length){ const b = el("div", {class:"back"}, "← resultados de la búsqueda");
+    b.addEventListener("click", () => { state.unit = null; refreshUnits(); showSearch(); }); d.append(b); }
   d.append(el("h2", {}, f.name));
   if (f.win) d.append(el("div", {}, "Ganador: ", el("span", {class:"song"}, a(f.win.url, credit(f.win))), marks(f.win.m),
                          el("span", {class:"muted"}, " · " + fmt(f.win.v) + " reproducciones")));
@@ -228,7 +246,46 @@ function focusUnit(id){
   if (y > top * 0.8) map.panBy([0, y - top * 0.45]);
 }
 
-function refresh(){ refreshUnits(); refreshPlaces(); if (state.unit) showUnit(state.unit); }
+const unitName = {}; for (const f of DATA.units.features) unitName[f.properties.id] = f.properties.name;
+function showIntro(){
+  const d = $("#detail"); d.replaceChildren();
+  d.append(el("p", {class:"muted"}, "Haz clic en una provincia o isla para ver todos sus videoclips, o en un punto para ver ",
+    "los de esa localidad. Busca un artista o una canción para ver dónde se rodaron sus vídeos."));
+}
+function showSearch(){
+  const d = $("#detail"); d.replaceChildren(); d.scrollTop = 0;
+  const groups = {};                                       // one entry per clip, with all its units
+  for (const c of DATA.clips) if (passes(c)) (groups[c.c] ||= []).push(c);
+  const list = Object.values(groups).sort((x, y) => (y[0].v ?? -1) - (x[0].v ?? -1));
+  const units = new Set(list.flat().map(c => c.u));
+  d.append(el("h2", {}, "Resultados para «" + $("#q").value.trim() + "»"),
+           el("div", {class:"muted"}, list.length ? `${list.length} videoclip(s) en ${units.size} provincia(s) o isla(s)` :
+                                                    "Ningún videoclip con esta búsqueda y estos filtros."));
+  const box = el("div", {class:"hits"});
+  for (const g of list){
+    const c = g[0], where = el("div", {class:"where"});
+    g.slice().sort((x, y) => unitName[x.u].localeCompare(unitName[y.u], "es")).forEach((x, i) => {
+      if (i) where.append(" · ");
+      const u = el("span", {class:"ulink"}, unitName[x.u]); u.addEventListener("click", () => focusUnit(x.u));
+      where.append(u, x.p && x.p !== unitName[x.u] ? " (" + x.p + ")" : "");
+    });
+    box.append(el("div", {class:"hit"}, el("div", {class:"song"}, a(c.url, credit(c)), marks(c.m),
+      el("span", {class:"muted"}, " · " + fmt(c.v))), c.url ? null : el("div", {class:"muted"}, "sin vídeo oficial encontrado"), where));
+  }
+  d.append(box);
+}
+function showPanel(){ if (state.unit) showUnit(state.unit); else if (state.q.length) showSearch(); else showIntro(); }
+function refresh(){ refreshUnits(); refreshPlaces(); showPanel(); }
+let qTimer = null;
+$("#q").addEventListener("input", e => { clearTimeout(qTimer); qTimer = setTimeout(() => {
+  const words = fold(e.target.value).split(/\s+/).filter(w => w.length);
+  state.q = words.join("").length >= 2 ? words : [];
+  state.unit = null; refresh();
+  if (state.q.length) {                                    // show the units with a match
+    const hit = unitLayer.getLayers().filter(l => (byUnit[l.feature.properties.id]||[]).some(passes));
+    if (hit.length) map.fitBounds(L.featureGroup(hit).getBounds(), {maxZoom: 7, padding: [20, 20]});
+  }
+}, 200); });
 document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", e => { state.mode = e.target.value; refresh(); }));
 $("#minv").addEventListener("change", e => { state.minv = +e.target.value; refresh(); });
 $("#towns").addEventListener("change", e => { state.towns = e.target.checked; refresh(); });
